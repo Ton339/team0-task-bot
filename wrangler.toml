@@ -1,0 +1,30 @@
+name = "team0-task-bot"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+# 09:00 Asia/Bangkok, Monday to Friday (Cloudflare cron runs in UTC)
+[triggers]
+crons = ["0 2 * * 1-5"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "task-bot-db"
+database_id = "dfa7a33b-1fc7-4d44-ade8-23993bf2b54b"
+
+[vars]
+DISCORD_APPLICATION_ID = "1576157307455143946"
+DISCORD_GUILD_ID = "1519572266516480000"
+CLICKUP_TEAM_ID = "90182977815"
+CLICKUP_SPACE_ID = "901812512508"
+# Optional settings (defaults shown)
+CATEGORY_NAME = "Task tacking"
+DASHBOARD_CHANNEL_NAME = "dashbord"
+MEMBER_CHANNEL_NAME = "member-task-tacking"
+OPEN_STATUSES = "to do,in progress,fix"
+CLOSED_STATUSES = "deliver,complete"
+INCLUDE_SUBTASKS = "true"
+
+# Secrets (set with `npx wrangler secret put <NAME>`, never put them in this file):
+#   DISCORD_TOKEN        bot token
+#   DISCORD_PUBLIC_KEY   application public key (verifies interactions)
+#   CLICKUP_API_TOKEN    ClickUp personal token (pk_...)
