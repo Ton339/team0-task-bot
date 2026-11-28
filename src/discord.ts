@@ -92,6 +92,9 @@ export class Discord {
     return this.request("DELETE", `/guilds/${guildId}/members/${userId}/roles/${roleId}`, undefined, "/unlink");
   }
   /** silent = like @silent: no push/desktop notification for anyone (flag SUPPRESS_NOTIFICATIONS). */
+  member(guildId: string, userId: string) {
+    return this.request<{ nick?: string | null; user: { username: string; global_name?: string | null } }>("GET", `/guilds/${guildId}/members/${userId}`);
+  }
   send(channelId: string, content: string | { content?: string; embeds?: Embed[] }, allowed: AllowedMentions, silent = false) {
     return this.request("POST", `/channels/${channelId}/messages`, {
       ...(typeof content === "string" ? { content } : content),
@@ -108,6 +111,20 @@ export class DiscordError extends Error {
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Replace the deferred "thinking…" reply of an interaction. Mentions in replies never ping anyone. */
+export async function editInteractionReply(
+  applicationId: string,
+  token: string,
+  reply: { content?: string; embeds: Embed[] },
+): Promise<void> {
+  const res = await fetch(`${API}/webhooks/${applicationId}/${token}/messages/@original`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: reply.content ?? "", embeds: reply.embeds, allowed_mentions: { parse: [] } }),
+  });
+  if (!res.ok) console.error("edit reply failed", res.status, await res.text());
+}
 
 /** Verify an interaction request signature (Ed25519). */
 export async function verifyDiscordRequest(req: Request, publicKey: string, body: string): Promise<boolean> {

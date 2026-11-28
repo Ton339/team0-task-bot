@@ -61,6 +61,8 @@ describe("runDaily", () => {
   it("creates channels, posts overview and one message per person", async () => {
     const r = await runDaily(env, NOW);
     expect(r.ran).toBe(true);
+    expect(r.ok).toBe(true);
+    expect(r.sent).toBe(3); // overview + u1 + u2
     expect(created.map((c) => c.name)).toEqual(["Task tacking", "dashbord", "member-task-tacking"]);
 
     const [overview, ...people] = sent;
@@ -90,18 +92,23 @@ describe("runDaily", () => {
     expect(all).not.toMatch(/<@/); // no mentions in the card
 
     expect(people).toHaveLength(2); // u3 has nothing open -> no message
-    const u1 = people.find((p) => p.body.content.includes("u1"))!;
+    const txt = (p: any) => JSON.stringify(p.body);
+    const u1 = people.find((p) => p.body.embeds[0].title.startsWith("งานของ u1"))!;
     expect(u1.channel).toBe("ch2");
     expect(u1.body.allowed_mentions).toEqual({ parse: [], roles: ["r1"] });
-    expect(u1.body.content).toMatch(/^<@&r1> /);
-    expect(u1.body.content).toContain("Task a");
-    expect(u1.body.content).toContain("Task b");
-    expect(u1.body.content).not.toContain("Task c");
-    const u2 = people.find((p) => p.body.content.includes("u2"))!;
+    expect(u1.body.content).toBe("<@&r1> มีงานค้าง **2** งาน · เลยกำหนด **1**"); // mention outside the card
+    expect(u1.body.flags).toBeUndefined(); // not silent: the tagged role gets a notification
+    expect(u1.body.embeds[0].title).toBe("งานของ u1 · Sprint#1 2 (11/21 - 11/27)");
+    expect(u1.body.embeds[0].color).toBe(0xf23f43);
+    expect(u1.body.embeds[0].fields.map((f: any) => f.name)).toEqual(["🔴 เลยกำหนด (1)", "🟠 ครบวันนี้ (1)"]);
+    expect(txt(u1)).toContain("Task a");
+    expect(txt(u1)).toContain("Task b · *in progress*");
+    expect(txt(u1)).not.toContain("Task c");
+    const u2 = people.find((p) => p.body.embeds[0].title.startsWith("งานของ u2"))!;
     expect(u2.body.allowed_mentions.roles).toEqual(["r2"]); // recreated role
-    expect(u2.body.content).toContain("Task old");
-    expect(u2.body.content).not.toContain("Task e"); // deliver = closed
-    for (const p of people) expect(p.body.content.match(/https:\/\//g)).toHaveLength(1);
+    expect(txt(u2)).toContain("Task old");
+    expect(txt(u2)).not.toContain("Task e"); // deliver = closed
+    for (const p of people) expect(txt(p).split("https://").length - 1).toBe(1);
   });
 
   it("never sends twice on the same day", async () => {
@@ -117,5 +124,22 @@ describe("runDaily", () => {
     created = [];
     await runDaily(env, NOW + 86_400_000);
     expect(created).toEqual([]);
+  });
+});
+
+describe("runDaily without a sprint list", () => {
+  it("fails (so it can be retried) instead of claiming success", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith("/folder")) return new Response(JSON.stringify({ folders: [] }));
+      if (u.pathname.endsWith("/list")) return new Response(JSON.stringify({ lists: [{ id: "x", name: "Backlog" }] }));
+      throw new Error(`unexpected ${url}`);
+    });
+    const e = { DB: fakeD1(), DISCORD_TOKEN: "t", CLICKUP_API_TOKEN: "pk", DISCORD_GUILD_ID: "G", CLICKUP_TEAM_ID: "T", CLICKUP_SPACE_ID: "S" } as unknown as Env;
+    const r = await runDaily(e, NOW);
+    expect(r).toMatchObject({ ran: true, ok: false, sent: 0 });
+    expect(r.summary).toContain("ไม่พบ List");
+    expect((await runDaily(e, NOW)).ran).toBe(true); // a failed run may be retried the same day
+    vi.unstubAllGlobals();
   });
 });

@@ -3,35 +3,25 @@ import { dayToParts, dayToShort } from "./dates";
 import type { Embed } from "./discord";
 import { groupTasks, isOpen, type Group, type TaskView } from "./sprint";
 
-const LIMIT = 2000;
 
 /** Stop names from breaking formatting or creating links/mentions. */
 export function clean(s: string): string {
-  return s
+  const out = s
     .replace(/[\r\n]+/g, " ")
     .replace(/https?:\/\//gi, "")
     .replace(/([\\*_~`|<@])/g, "\\$1")
-    .slice(0, 150);
+    // "- x", "# x", "> x", "1. x" at the start of a line would render as a list, heading or quote
+    .replace(/^(\s*)([#>+-])/, "$1\\$2")
+    .replace(/^(\s*)(\d+)\./, "$1$2\\.");
+  return cut(out, 150);
 }
 
-/** Join lines; when too long, drop list items and say how many were left out. */
-function fit(head: string[], sections: { title: string; items: string[] }[], tail: string[]): string {
-  const render = (maxPer: number) => {
-    const out = [...head];
-    for (const s of sections) {
-      if (!s.items.length) continue;
-      out.push("", s.title);
-      const shown = s.items.slice(0, maxPer);
-      out.push(...shown);
-      if (s.items.length > shown.length) out.push(`…และอีก ${s.items.length - shown.length} งาน`);
-    }
-    out.push(...tail);
-    return out.join("\n");
-  };
-  let maxPer = Math.max(1, ...sections.map((s) => s.items.length));
-  let text = render(maxPer);
-  while (text.length > LIMIT && maxPer > 1) text = render(--maxPer);
-  return text.length > LIMIT ? text.slice(0, LIMIT - 1) + "…" : text;
+/** Shorten to n UTF-16 units with "…", never leaving half of an emoji (surrogate pair) behind. */
+export function cut(s: string, n: number): string {
+  if (s.length <= n) return s;
+  let t = s.slice(0, n - 1);
+  if (/[\uD800-\uDBFF]$/.test(t)) t = t.slice(0, -1);
+  return t + "…";
 }
 
 export interface OverviewInput {
@@ -73,7 +63,6 @@ export function taskType(name: string): string {
   return t.length >= 3 && t.length <= 40 ? t : "อื่นๆ";
 }
 
-const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const tick = (s: string) => "`" + s + "`";
 
 /** The #dashbord card (Discord embed). The sprint title is the one link, to the ClickUp list. */
@@ -154,35 +143,71 @@ export function buildOverview(i: OverviewInput): Embed {
 }
 
 const GROUP_TITLE: Record<Group, string> = {
-  overdue: "🔴 **เลยกำหนด**",
-  today: "🟠 **ครบวันนี้**",
-  upcoming: "🟡 **กำลังจะถึง**",
-  nodue: "⚪ **ไม่มี due date**",
+  overdue: "🔴 เลยกำหนด",
+  today: "🟠 ครบวันนี้",
+  upcoming: "🟡 กำลังจะถึง",
+  nodue: "⚪ ไม่มี due date",
 };
+
+/** Lines that fit one embed field (1024 chars), then "…และอีก N งาน". */
+function fieldValue(lines: string[]): string {
+  const out: string[] = [];
+  let len = 0;
+  for (let k = 0; k < lines.length; k++) {
+    const more = lines.length - k - 1;
+    const reserve = more ? 30 : 0;
+    if (len + lines[k].length + 1 + reserve > 1024) {
+      out.push(`…และอีก ${lines.length - k} งาน`);
+      break;
+    }
+    out.push(lines[k]);
+    len += lines[k].length + 1;
+  }
+  return out.join("\n");
+}
+
+export interface MemberMessage {
+  content: string; // the role mention lives outside the card, so it really pings
+  embeds: Embed[];
+}
 
 /** Returns null when the person has no open tasks (no message is sent then). */
 export function buildMemberMessage(p: {
   roleId: string;
   clickupName: string;
+  sprintName: string;
   tasks: TaskView[]; // open tasks assigned to this person
   today: number;
   link: string;
-}): string | null {
+}): MemberMessage | null {
   if (!p.tasks.length) return null;
   const g = groupTasks(p.tasks, p.today);
   const line = (t: TaskView) => {
-    let due = "";
-    if (t.due !== null) {
-      const diff = t.due - p.today;
-      due = diff < 0 ? ` — ครบ ${dayToShort(t.due)} (เลยมา ${-diff} วัน)` : diff === 0 ? "" : ` — ครบ ${dayToShort(t.due)} (อีก ${diff} วัน)`;
-    }
-    return `• ${clean(t.name)} \`${t.status}\`${due}${t.carryover ? " ↩️" : ""}`;
+    const date = t.due !== null ? `${tick(dayToShort(t.due))} ` : "";
+    const status = t.status && t.status !== "to do" ? ` · *${t.status}*` : "";
+    return `${date}${cut(clean(t.name), 120)}${status}${t.carryover ? " ↩️" : ""}`;
   };
-  const sections = (Object.keys(GROUP_TITLE) as Group[]).map((k) => ({
-    title: `${GROUP_TITLE[k]} (${g[k].length})`,
-    items: g[k].map(line),
-  }));
-  const head = [`<@&${p.roleId}> งานค้างของ **${clean(p.clickupName)}** ${p.tasks.length} งาน`];
-  const tail = ["", ...(p.tasks.some((t) => t.carryover) ? ["↩️ = ค้างจาก Sprint ก่อน"] : []), `🔗 <${p.link}>`];
-  return fit(head, sections, tail);
+  const fields = (Object.keys(GROUP_TITLE) as Group[])
+    .filter((k) => g[k].length)
+    .map((k) => ({ name: `${GROUP_TITLE[k]} (${g[k].length})`, value: fieldValue(g[k].map(line)), inline: false }));
+
+  // Keep the whole card under Discord's 6000-character limit
+  while (fields.length > 1 && JSON.stringify(fields).length > 5200) fields.pop();
+
+  const color = g.overdue.length ? 0xf23f43 : g.today.length ? 0xf0b232 : 0x23a55a;
+  const overdueText = g.overdue.length ? ` · เลยกำหนด **${g.overdue.length}**` : "";
+  return {
+    content: `<@&${p.roleId}> มีงานค้าง **${p.tasks.length}** งาน${overdueText}`,
+    embeds: [
+      {
+        title: cut(`งานของ ${nickname(p.clickupName)} · ${p.sprintName}`, 256),
+        url: p.link,
+        color,
+        fields,
+        footer: {
+          text: `สถานะ to do ไม่แสดง (แสดงเฉพาะสถานะอื่น)${p.tasks.some((t) => t.carryover) ? " · ↩️ = ค้างจาก Sprint ก่อน" : ""}`,
+        },
+      },
+    ],
+  };
 }

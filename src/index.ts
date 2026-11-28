@@ -1,7 +1,8 @@
 // Cloudflare Worker entry: POST / = Discord interactions, cron = daily reminder.
 import { autocomplete, runCommand, type Interaction } from "./commands";
 import { runDaily } from "./daily";
-import { verifyDiscordRequest } from "./discord";
+import { unexpectedErrorCard, wrongGuildCard } from "./cards";
+import { editInteractionReply, verifyDiscordRequest } from "./discord";
 import type { Env } from "./env";
 
 const T = { PING: 1, COMMAND: 2, AUTOCOMPLETE: 4 } as const; // interaction types
@@ -40,19 +41,15 @@ export default {
     }
 
     if (wrongGuild) {
-      return json({ type: 4, data: { content: "บอทนี้ใช้ได้เฉพาะเซิร์ฟเวอร์ของ Team 0", flags: EPHEMERAL } });
+      return json({ type: 4, data: { ...wrongGuildCard(), flags: EPHEMERAL } });
     }
 
     if (i.type === T.COMMAND) {
       // Reply "thinking…" within 3 seconds, then do the work and edit the reply.
       ctx.waitUntil(
-        runCommand(env, i).then((content) =>
-          fetch(`https://discord.com/api/v10/webhooks/${env.DISCORD_APPLICATION_ID}/${i.token}/messages/@original`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-          }),
-        ),
+        runCommand(env, i)
+          .catch((e) => (console.error("command crashed", e), unexpectedErrorCard(e)))
+          .then((reply) => editInteractionReply(env.DISCORD_APPLICATION_ID, i.token, reply)),
       );
       return json({ type: R.DEFERRED, data: { flags: EPHEMERAL } });
     }

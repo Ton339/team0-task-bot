@@ -9,8 +9,10 @@ import { isOpen, pickSprint, toView, type TaskView } from "./sprint";
 import { Store, type LinkRow } from "./store";
 
 export interface RunResult {
-  ran: boolean;
-  summary: string;
+  ran: boolean; // false = already sent today, nothing done
+  ok: boolean; // false = the run failed (it can be retried)
+  summary: string; // parts joined with " | "
+  sent: number; // messages posted in this run
 }
 
 export async function runDaily(env: Env, now = Date.now()): Promise<RunResult> {
@@ -20,22 +22,22 @@ export async function runDaily(env: Env, now = Date.now()): Promise<RunResult> {
   const date = dayToIso(today);
 
   if (!(await store.startRun(date))) {
-    return { ran: false, summary: `วันนี้ (${date}) ส่งไปแล้วหรือกำลังส่งอยู่ ไม่ส่งซ้ำ` };
+    return { ran: false, ok: true, sent: 0, summary: `วันนี้ (${date}) ส่งไปแล้วหรือกำลังส่งอยู่ ไม่ส่งซ้ำ` };
   }
 
   try {
-    const summary = await doRun(env, store, cfg, today, date);
+    const { summary, sent } = await doRun(env, store, cfg, today, date);
     await store.finishRun(date, "done", summary);
-    return { ran: true, summary };
+    return { ran: true, ok: true, sent, summary };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("daily run failed", msg);
     await store.finishRun(date, "failed", msg);
-    return { ran: true, summary: `ส่งไม่สำเร็จ: ${msg}` };
+    return { ran: true, ok: false, sent: 0, summary: msg };
   }
 }
 
-async function doRun(env: Env, store: Store, cfg: ReturnType<typeof readConfig>, today: number, date: string): Promise<string> {
+async function doRun(env: Env, store: Store, cfg: ReturnType<typeof readConfig>, today: number, date: string): Promise<{ summary: string; sent: number }> {
   const discord = new Discord(env.DISCORD_TOKEN);
   const clickup = new ClickUp(env.CLICKUP_API_TOKEN);
   const guildId = env.DISCORD_GUILD_ID;
@@ -43,7 +45,8 @@ async function doRun(env: Env, store: Store, cfg: ReturnType<typeof readConfig>,
   // 1) ClickUp (read only)
   const lists = await clickup.lists(env.CLICKUP_SPACE_ID);
   const pick = pickSprint(lists, today);
-  if (!pick) return "ไม่พบ List ที่มีช่วงวันที่ในชื่อ เช่น (11/21 - 11/27) ใน Space นี้";
+  // A failed run, so /remind-now can try again once the list exists
+  if (!pick) throw new Error("ไม่พบ List ที่มีช่วงวันที่ในชื่อ เช่น (11/21 - 11/27) ใน Space นี้");
 
   const subtasks = cfg.includeSubtasks;
   const [currentRaw, ...earlierRaw] = await Promise.all([
@@ -102,14 +105,14 @@ async function doRun(env: Env, store: Store, cfg: ReturnType<typeof readConfig>,
       if (created) for (const r of rows) await discord.addRole(guildId, r.discord_user_id, role.id).catch(() => {});
     }
 
-    const text = buildMemberMessage({ roleId: role.id, clickupName: rows[0].clickup_username, tasks: mine, today, link });
-    if (!text) continue;
-    await discord.send(ch.memberId, text, { parse: [], roles: [role.id] }); // only this role can be pinged
+    const msg = buildMemberMessage({ roleId: role.id, clickupName: rows[0].clickup_username, sprintName: pick.current.name, tasks: mine, today, link });
+    if (!msg) continue;
+    await discord.send(ch.memberId, msg, { parse: [], roles: [role.id] }); // only this role can be pinged
     await store.markSent(date, target);
     sentCount++;
   }
   log.push(`รายคน: ส่ง ${sentCount} ข้อความ`);
-  return log.join(" | ");
+  return { summary: log.join(" | "), sent: sentCount + (log.includes("ภาพรวม: ส่งแล้ว") ? 1 : 0) };
 }
 
 function dedupe(tasks: TaskView[]): TaskView[] {
