@@ -300,7 +300,7 @@ describe("buildOverview", () => {
     today: TODAY,
     currentTasks: [],
     carryoverOpen: [],
-    statusOrder: ["to do", "in progress", "fix", "deliver", "complete"],
+    openStatuses: ["to do", "in progress", "fix"],
     closedStatuses: ["deliver", "complete"],
     link: LINK,
     ...o,
@@ -335,10 +335,10 @@ describe("buildOverview", () => {
     expect(e.description).toContain("สิ้นสุดแล้วเมื่อ 4/12");
   });
 
-  it("unknown statuses still get a box, top overdue people are listed by nickname", () => {
+  it("statuses outside OPEN_STATUSES are left out, top overdue people are listed by nickname", () => {
     const e = buildOverview(
       input({
-        currentTasks: [t({ status: "review" }), t({ status: "complete" })],
+        currentTasks: [t({ status: "fix" }), t({ status: "complete" }), t({ status: "review", due: TODAY - 1 }), t({ status: "cancel", due: TODAY - 1 })],
         carryoverOpen: [
           t({ due: TODAY - 1, assigneeIds: ["1"], assigneeNames: ["QE ธีรดนย์ (เต้ย)"], carryover: true }),
           t({ due: TODAY - 1, assigneeIds: ["1"], assigneeNames: ["QE ธีรดนย์ (เต้ย)"], carryover: true }),
@@ -347,7 +347,9 @@ describe("buildOverview", () => {
         ],
       }),
     );
-    expect(e.fields!.find((f) => f.name.includes("review"))!.value).toBe("**1** · 50%");
+    expect(e.fields!.find((f) => f.name.includes("fix"))!.value).toBe("**1** · 50%");
+    expect(e.description).toContain("**50%** (1/2)");
+    expect(JSON.stringify(e)).not.toMatch(/review|cancel/);
     expect(e.fields!.find((f) => f.name.includes("ค้างจาก"))!.value).toBe("**4** งาน");
     const od = e.fields!.find((f) => f.name.startsWith("🔴"))!;
     expect(od.name).toBe("🔴 เลยกำหนด 4 งาน · 80% ของงานที่ยังเปิด");

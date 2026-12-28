@@ -88,11 +88,11 @@ export function toView(t: CuTask, listName: string, carryover: boolean): TaskVie
 }
 
 /**
- * Open = not one of the closed statuses. A status that is neither open nor closed
- * (someone added a new one in ClickUp) still counts as open, so no task is missed.
+ * Open = one of OPEN_STATUSES. Everything else (deliver, complete, cancel, or a status
+ * added to ClickUp later) is left out of the reminders until it is listed there.
  */
-export function isOpen(t: TaskView, closed: string[]): boolean {
-  return !closed.includes(t.status);
+export function isOpen(t: TaskView, open: string[]): boolean {
+  return open.includes(t.status);
 }
 
 export function groupOf(t: TaskView, today: number): Group {

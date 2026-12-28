@@ -31,8 +31,9 @@ beforeEach(async () => {
       if (u.pathname === "/api/v2/list/L2/task") return ok({ last_page: true, tasks: [
         task("a", "to do", [1], day(22)), task("b", "in progress", [1, 2], day(24)), task("c", "complete", [1], day(20)),
         task("d", "fix", [], null), task("e", "deliver", [2], day(23)),
+        task("cx", "cancel", [1, 3], day(20)), task("new", "blocked", [], day(20)), // not in OPEN_STATUSES -> ignored everywhere
       ] });
-      if (u.pathname === "/api/v2/list/L1/task") return ok({ last_page: true, tasks: [task("old", "to do", [2], day(18)), task("olddone", "complete", [2], day(18))] });
+      if (u.pathname === "/api/v2/list/L1/task") return ok({ last_page: true, tasks: [task("old", "to do", [2], day(18)), task("olddone", "complete", [2], day(18)), task("oldcx", "cancel", [2], day(18))] });
     }
     if (u.host === "discord.com") {
       const p = u.pathname.replace("/api/v10", "");
@@ -74,14 +75,16 @@ describe("runDaily", () => {
     expect(card.title).toBe("Sprint#1 2 (11/21 - 11/27)");
     expect(card.url).toBe("https://app.clickup.com/90182977815/v/li/L2");
     expect(all.split("https://").length - 1).toBe(1); // one link only
-    // 5 tasks, 2 closed (complete + deliver) -> 40%; day 4 of 7 -> 57%
+    // 5 counted tasks (cancel/blocked left out), 2 finished (complete + deliver) -> 40%; day 4 of 7 -> 57%
     expect(card.description).toContain("**40%** (2/5)");
     expect(card.description).toContain("**57%** (วันที่ 4/7)");
     expect(card.description).toContain("เหลือ 3 วัน");
     expect(card.description).toContain("⚠️ ช้ากว่าเวลา"); // 57% time vs 40% done
     const f = (n: string) => card.fields.find((x: any) => x.name.includes(n));
     expect(f("to do").value).toBe("**1** · 20%");
-    expect(f("complete").value).toBe("**1** · 20%");
+    // only the three open statuses get a box
+    expect(card.fields.slice(0, 4).map((x: any) => x.name)).toEqual(["📋 to do", "🔨 in progress", "🛠️ fix", "↩️ ค้างจาก Sprint ก่อน"]);
+    expect(all).not.toMatch(/cancel|blocked|deliver|complete/);
     expect(f("ค้างจาก Sprint ก่อน").value).toBe("**1** งาน");
     // open: a, b, d + old = 4; overdue a + old = 50% -> red
     expect(f("เลยกำหนด").name).toContain("เลยกำหนด 2 งาน · 50%");
@@ -103,11 +106,12 @@ describe("runDaily", () => {
     expect(u1.body.embeds[0].fields.map((f: any) => f.name)).toEqual(["🔴 เลยกำหนด (1)", "🟠 ครบวันนี้ (1)"]);
     expect(txt(u1)).toContain("Task a");
     expect(txt(u1)).toContain("Task b · *in progress*");
-    expect(txt(u1)).not.toContain("Task c");
+    expect(txt(u1)).not.toContain("Task c"); // neither c (complete) nor cx (cancel)
     const u2 = people.find((p) => p.body.embeds[0].title.startsWith("งานของ u2"))!;
     expect(u2.body.allowed_mentions.roles).toEqual(["r2"]); // recreated role
     expect(txt(u2)).toContain("Task old");
     expect(txt(u2)).not.toContain("Task e"); // deliver = closed
+    expect(txt(u2)).not.toContain("Task oldcx"); // cancelled carryover
     for (const p of people) expect(txt(p).split("https://").length - 1).toBe(1);
   });
 

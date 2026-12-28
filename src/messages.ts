@@ -30,15 +30,15 @@ export interface OverviewInput {
   sprintEnd: number;
   sprintEnded: boolean;
   today: number;
-  currentTasks: TaskView[]; // every task in the current sprint list, closed included
+  currentTasks: TaskView[]; // every task in the current sprint list, any status
   carryoverOpen: TaskView[]; // open tasks from earlier lists in the same Cycle
-  statusOrder: string[];
-  closedStatuses: string[];
+  openStatuses: string[]; // the only statuses shown and counted as open work
+  closedStatuses: string[]; // finished work, only used for the done %
   link: string;
 }
 
 const COLOR = { red: 0xf23f43, yellow: 0xf0b232, green: 0x23a55a };
-const STATUS_ICON: Record<string, string> = { "to do": "📋", "in progress": "🔨", fix: "🛠️", deliver: "📦", complete: "✅" };
+const STATUS_ICON: Record<string, string> = { "to do": "📋", "in progress": "🔨", fix: "🛠️" };
 const TH_DAY = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 const TH_MONTH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 /** Done lagging time elapsed by more than this many percentage points = behind schedule. */
@@ -67,8 +67,10 @@ const tick = (s: string) => "`" + s + "`";
 
 /** The #dashbord card (Discord embed). The sprint title is the one link, to the ClickUp list. */
 export function buildOverview(i: OverviewInput): Embed {
-  const total = i.currentTasks.length;
-  const done = i.currentTasks.filter((t) => !isOpen(t, i.closedStatuses)).length;
+  // Done % = finished / (open + finished); cancelled and unknown statuses are not counted
+  const openNow = i.currentTasks.filter((t) => isOpen(t, i.openStatuses));
+  const done = i.currentTasks.filter((t) => i.closedStatuses.includes(t.status)).length;
+  const total = openNow.length + done;
   const donePct = pct(done, total);
   const len = i.sprintEnd - i.sprintStart + 1;
   const dayNo = Math.min(len, Math.max(1, i.today - i.sprintStart + 1));
@@ -81,17 +83,16 @@ export function buildOverview(i: OverviewInput): Embed {
       : `เหลือ ${daysLeft} วัน`;
   const behind = timePct - donePct > BEHIND;
 
-  const open = [...i.currentTasks.filter((t) => isOpen(t, i.closedStatuses)), ...i.carryoverOpen];
+  const open = [...openNow, ...i.carryoverOpen];
   const overdue = open.filter((t) => t.due !== null && t.due < i.today);
   const unassigned = open.filter((t) => t.assigneeIds.length === 0);
   const overduePct = pct(overdue.length, open.length);
   const color = behind || overduePct >= 30 ? COLOR.red : overdue.length ? COLOR.yellow : COLOR.green;
 
-  // One small box per status: count and % of all tasks in this sprint
+  // One small box per open status: count and % of the sprint's tasks
   const counts = new Map<string, number>();
-  for (const t of i.currentTasks) counts.set(t.status, (counts.get(t.status) ?? 0) + 1);
-  const order = [...i.statusOrder, ...[...counts.keys()].filter((s) => !i.statusOrder.includes(s)).sort()];
-  const fields: NonNullable<Embed["fields"]> = order.map((s) => ({
+  for (const t of openNow) counts.set(t.status, (counts.get(t.status) ?? 0) + 1);
+  const fields: NonNullable<Embed["fields"]> = i.openStatuses.map((s) => ({
     name: cut(`${STATUS_ICON[s] ?? "▫️"} ${s || "-"}`, 256),
     value: `**${counts.get(s) ?? 0}** · ${pct(counts.get(s) ?? 0, total)}%`,
     inline: true,

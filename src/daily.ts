@@ -56,8 +56,8 @@ async function doRun(env: Env, store: Store, cfg: ReturnType<typeof readConfig>,
   const currentTasks = currentRaw.map((t) => toView(t, pick.current.name, false));
   const carryoverOpen = earlierRaw
     .flatMap((tasks, i) => tasks.map((t) => toView(t, pick.earlier[i].name, true)))
-    .filter((t) => isOpen(t, cfg.closedStatuses));
-  const openTasks: TaskView[] = dedupe([...currentTasks.filter((t) => isOpen(t, cfg.closedStatuses)), ...carryoverOpen]);
+    .filter((t) => isOpen(t, cfg.openStatuses));
+  const openTasks: TaskView[] = dedupe([...currentTasks.filter((t) => isOpen(t, cfg.openStatuses)), ...carryoverOpen]);
   const link = listUrl(env.CLICKUP_TEAM_ID, pick.current.id);
 
   // 2) Discord channels (created once, reused, recreated if deleted)
@@ -75,7 +75,7 @@ async function doRun(env: Env, store: Store, cfg: ReturnType<typeof readConfig>,
       today,
       currentTasks,
       carryoverOpen,
-      statusOrder: [...cfg.openStatuses, ...cfg.closedStatuses],
+      openStatuses: cfg.openStatuses,
       closedStatuses: cfg.closedStatuses,
       link,
     });

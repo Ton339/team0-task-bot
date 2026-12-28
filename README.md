@@ -22,6 +22,8 @@
 `MEMBER_CHANNEL_NAME` = member-task-tacking, `OPEN_STATUSES` = to do,in progress,fix, `CLOSED_STATUSES` = deliver,complete,
 `INCLUDE_SUBTASKS` = true
 
+บอทแสดงและแจ้งเฉพาะงานที่สถานะอยู่ใน `OPEN_STATUSES` สถานะอื่น (เช่น cancel) ไม่แสดง ส่วน `CLOSED_STATUSES` ใช้คิด % งานเสร็จเท่านั้น
+
 ทดสอบในเครื่อง: คัดลอก `.dev.vars.example` เป็น `.dev.vars` แล้วใส่ secret
 
 ## คำสั่ง npm
