@@ -21,7 +21,7 @@ import {
 } from "../src/cards";
 import { dayOf } from "../src/dates";
 import type { Embed } from "../src/discord";
-import { bar, buildMemberMessage, buildOverview, clean, cut, nickname, pct, taskType, type OverviewInput } from "../src/messages";
+import { bar, shares, statusChart, buildMemberMessage, buildOverview, clean, cut, nickname, pct, taskType, type OverviewInput } from "../src/messages";
 import type { TaskView } from "../src/sprint";
 
 const TODAY = dayOf(2026, 11, 28); // Sat 28 Nov 2026
@@ -53,6 +53,20 @@ const assertWithinLimits = (e: Embed) => {
   }
   expect(embedSize(e)).toBeLessThanOrEqual(LIMIT.total);
 };
+
+describe("status graph", () => {
+  it("shares always add up and an empty sprint says so", () => {
+    expect(shares([1, 1, 1], 12)).toEqual([4, 4, 4]);
+    expect(shares([50, 1, 1, 1, 0], 12).reduce((a, b) => a + b, 0)).toBe(12);
+    expect(shares([0, 0], 12)).toEqual([0, 0]);
+    expect(statusChart([["to do", 0]])).toBe("ยังไม่มีงานใน Sprint นี้");
+  });
+  it("stays inside one Discord field with many odd statuses and cannot break the code block", () => {
+    const v = statusChart(Array.from({ length: 40 }, (_, k) => [`\`\`\`very long status ${k}`, 999]));
+    expect(v.length).toBeLessThanOrEqual(LIMIT.fieldValue);
+    expect(v.split("```").length).toBe(3);
+  });
+});
 
 describe("text safety", () => {
   it("cut never leaves half an emoji", () => {
@@ -335,7 +349,7 @@ describe("buildOverview", () => {
     expect(e.description).toContain("สิ้นสุดแล้วเมื่อ 4/12");
   });
 
-  it("statuses outside OPEN_STATUSES are left out, top overdue people are listed by nickname", () => {
+  it("other statuses are only in the graph, top overdue people are listed by nickname", () => {
     const e = buildOverview(
       input({
         currentTasks: [t({ status: "fix" }), t({ status: "complete" }), t({ status: "review", due: TODAY - 1 }), t({ status: "cancel", due: TODAY - 1 })],
@@ -347,9 +361,9 @@ describe("buildOverview", () => {
         ],
       }),
     );
-    expect(e.fields!.find((f) => f.name.includes("fix"))!.value).toBe("**1** · 50%");
+    expect(e.fields![0].value).toMatch(/🟥 cancel +██░{6} +1 +25%/);
+    expect(e.fields![0].value).toMatch(/⬛ review +██░{6} +1 +25%/);
     expect(e.description).toContain("**50%** (1/2)");
-    expect(JSON.stringify(e)).not.toMatch(/review|cancel/);
     expect(e.fields!.find((f) => f.name.includes("ค้างจาก"))!.value).toBe("**4** งาน");
     const od = e.fields!.find((f) => f.name.startsWith("🔴"))!;
     expect(od.name).toBe("🔴 เลยกำหนด 4 งาน · 80% ของงานที่ยังเปิด");

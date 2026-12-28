@@ -32,13 +32,14 @@ export interface OverviewInput {
   today: number;
   currentTasks: TaskView[]; // every task in the current sprint list, any status
   carryoverOpen: TaskView[]; // open tasks from earlier lists in the same Cycle
-  openStatuses: string[]; // the only statuses shown and counted as open work
-  closedStatuses: string[]; // finished work, only used for the done %
+  openStatuses: string[]; // counted as open work (overdue, unassigned, carryover)
+  closedStatuses: string[]; // finished work, used for the done %
   link: string;
 }
 
 const COLOR = { red: 0xf23f43, yellow: 0xf0b232, green: 0x23a55a };
-const STATUS_ICON: Record<string, string> = { "to do": "📋", "in progress": "🔨", fix: "🛠️" };
+/** Squares close to the status colours in ClickUp. */
+const STATUS_ICON: Record<string, string> = { "to do": "⬜", "in progress": "🟦", fix: "🟧", deliver: "🟪", complete: "🟩", cancel: "🟥" };
 const TH_DAY = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 const TH_MONTH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 /** Done lagging time elapsed by more than this many percentage points = behind schedule. */
@@ -49,6 +50,32 @@ export const bar = (p: number) => {
   const n = Math.max(0, Math.min(10, Math.round(p / 10)));
   return "▰".repeat(n) + "▱".repeat(10 - n);
 };
+
+/** Split `cells` squares between the counts in proportion (largest remainder), so they always add up to `cells`. */
+export function shares(counts: number[], cells: number): number[] {
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (!total) return counts.map(() => 0);
+  const exact = counts.map((c) => (c / total) * cells);
+  const out = exact.map(Math.floor);
+  const rest = cells - out.reduce((a, b) => a + b, 0);
+  const byRemainder = exact.map((x, k) => [x - out[k], k]).sort((a, b) => b[0] - a[0]);
+  for (const [, k] of byRemainder.slice(0, rest)) out[k]++;
+  return out;
+}
+
+/** One stacked bar for the whole sprint, then one bar per status (monospace, so the columns line up). */
+export function statusChart(counts: [status: string, n: number][]): string {
+  const icon = (s: string) => STATUS_ICON[s] ?? "⬛";
+  const total = counts.reduce((a, [, n]) => a + n, 0);
+  if (!total) return "ยังไม่มีงานใน Sprint นี้";
+  const stacked = shares(counts.map(([, n]) => n), 12).map((n, k) => icon(counts[k][0]).repeat(n)).join("");
+  const rows = counts.slice(0, 15).map(([s, n]) => {
+    const cells = n && Math.max(1, Math.round((n / total) * 8)); // a few tasks still show one cell
+    const name = cut(s.replace(/`/g, "'") || "-", 11).padEnd(11);
+    return `${icon(s)} ${name} ${"█".repeat(cells)}${"░".repeat(8 - cells)} ${String(n).padStart(3)} ${String(pct(n, total)).padStart(3)}%`;
+  });
+  return [stacked, "```", ...rows, "```"].join("\n");
+}
 
 /** "TL สิษฐเชษฐ์ กระจายศรี (ต้น)" -> "ต้น"; no nickname in brackets -> the whole name. */
 export function nickname(name: string): string {
@@ -89,15 +116,13 @@ export function buildOverview(i: OverviewInput): Embed {
   const overduePct = pct(overdue.length, open.length);
   const color = behind || overduePct >= 30 ? COLOR.red : overdue.length ? COLOR.yellow : COLOR.green;
 
-  // One small box per open status: count and % of the sprint's tasks
-  const counts = new Map<string, number>();
-  for (const t of openNow) counts.set(t.status, (counts.get(t.status) ?? 0) + 1);
-  const fields: NonNullable<Embed["fields"]> = i.openStatuses.map((s) => ({
-    name: cut(`${STATUS_ICON[s] ?? "▫️"} ${s || "-"}`, 256),
-    value: `**${counts.get(s) ?? 0}** · ${pct(counts.get(s) ?? 0, total)}%`,
-    inline: true,
-  }));
-  if (i.carryoverOpen.length) fields.push({ name: "↩️ ค้างจาก Sprint ก่อน", value: `**${i.carryoverOpen.length}** งาน`, inline: true });
+  // Graph of every task in the sprint by status, cancelled ones included
+  const counts = new Map<string, number>([...i.openStatuses, ...i.closedStatuses].map((s) => [s, 0]));
+  for (const t of i.currentTasks) counts.set(t.status, (counts.get(t.status) ?? 0) + 1);
+  const fields: NonNullable<Embed["fields"]> = [
+    { name: `📈 งานแยกตามสถานะ · ทั้งหมด ${i.currentTasks.length} งาน`, value: statusChart([...counts]), inline: false },
+  ];
+  if (i.carryoverOpen.length) fields.push({ name: "↩️ ค้างจาก Sprint ก่อน", value: `**${i.carryoverOpen.length}** งาน`, inline: false });
 
   // Overdue, with the people who have the most (nicknames only, no mentions)
   const per = new Map<string, number>();
@@ -139,7 +164,7 @@ export function buildOverview(i: OverviewInput): Embed {
       `${tick("เวลาผ่าน")} ${tick(bar(timePct))} **${timePct}%** (วันที่ ${dayNo}/${len}) · ${left} · ${behind ? "⚠️ ช้ากว่าเวลา" : "✅ ทันเวลา"}`,
     ].join("\n"),
     fields: fields.slice(0, 25),
-    footer: { text: "% สถานะคิดจากงานใน Sprint นี้ · ↩️ = ค้างจาก Sprint ก่อน · กดชื่อ Sprint เพื่อเปิด ClickUp" },
+    footer: { text: "กราฟนับงานใน Sprint นี้ · cancel ไม่นับใน % งานเสร็จ · ↩️ = ค้างจาก Sprint ก่อน · กดชื่อ Sprint เพื่อเปิด ClickUp" },
   };
 }
 

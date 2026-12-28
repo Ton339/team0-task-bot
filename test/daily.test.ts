@@ -31,7 +31,7 @@ beforeEach(async () => {
       if (u.pathname === "/api/v2/list/L2/task") return ok({ last_page: true, tasks: [
         task("a", "to do", [1], day(22)), task("b", "in progress", [1, 2], day(24)), task("c", "complete", [1], day(20)),
         task("d", "fix", [], null), task("e", "deliver", [2], day(23)),
-        task("cx", "cancel", [1, 3], day(20)), task("new", "blocked", [], day(20)), // not in OPEN_STATUSES -> ignored everywhere
+        task("cx", "cancel", [1, 3], day(20)), task("new", "blocked", [], day(20)), // not in OPEN_STATUSES -> only in the dashboard graph
       ] });
       if (u.pathname === "/api/v2/list/L1/task") return ok({ last_page: true, tasks: [task("old", "to do", [2], day(18)), task("olddone", "complete", [2], day(18)), task("oldcx", "cancel", [2], day(18))] });
     }
@@ -81,10 +81,10 @@ describe("runDaily", () => {
     expect(card.description).toContain("เหลือ 3 วัน");
     expect(card.description).toContain("⚠️ ช้ากว่าเวลา"); // 57% time vs 40% done
     const f = (n: string) => card.fields.find((x: any) => x.name.includes(n));
-    expect(f("to do").value).toBe("**1** · 20%");
-    // only the three open statuses get a box
-    expect(card.fields.slice(0, 4).map((x: any) => x.name)).toEqual(["📋 to do", "🔨 in progress", "🛠️ fix", "↩️ ค้างจาก Sprint ก่อน"]);
-    expect(all).not.toMatch(/cancel|blocked|deliver|complete/);
+    // the graph shows every status, also cancel and unknown ones
+    expect(f("งานแยกตามสถานะ").name).toContain("ทั้งหมด 7 งาน");
+    for (const s of ["to do", "in progress", "fix", "deliver", "complete", "cancel", "blocked"])
+      expect(f("งานแยกตามสถานะ").value).toMatch(new RegExp(` ${s} +█░{7} +1 +14%`));
     expect(f("ค้างจาก Sprint ก่อน").value).toBe("**1** งาน");
     // open: a, b, d + old = 4; overdue a + old = 50% -> red
     expect(f("เลยกำหนด").name).toContain("เลยกำหนด 2 งาน · 50%");
